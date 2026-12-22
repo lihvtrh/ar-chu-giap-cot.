@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Tạo thẻ AR</title>
+<p>Bấm vào từng thẻ để tải về (card01 → card10).</p><div id="out"></div>
+<script src="data.js"></script>
+<script>
+CHARS.forEach((c,i)=>{
+  const img=new Image();
+  img.onload=()=>{
+    const cv=document.createElement('canvas');cv.width=800;cv.height=1100;const x=cv.getContext('2d');
+    let s=(i+1)*9301; const r=n=>(s=(s*16807)%2147483647)%n;
+    x.fillStyle='#e9d9b5';x.fillRect(0,0,800,1100);
+    // hoa văn riêng cho từng thẻ để MindAR có đủ điểm đặc trưng
+    for(let k=0;k<450;k++){x.strokeStyle=x.fillStyle=['#2b2118','#8b2e1f','#6b5a3a','#fff'][r(4)];x.lineWidth=2+r(5);
+      x.beginPath();const a=r(800),b=r(1100);x.moveTo(a,b);x.lineTo(a+r(90)-45,b+r(90)-45);x.lineTo(a+r(90)-45,b+r(90)-45);r(2)?x.fill():x.stroke()}
+    x.fillStyle='#fff8e8';x.fillRect(150,250,500,520);
+    const k=Math.min(420/img.width,420/img.height);
+    x.drawImage(img,400-img.width*k/2,510-img.height*k/2,img.width*k,img.height*k);
+    const a=document.createElement('a');a.download=`card${String(i+1).padStart(2,'0')}.png`;a.href=cv.toDataURL();
+    cv.style.width='200px';a.append(cv);document.getElementById('out').children[i].append(a);
+  };
+  img.onerror=()=>document.getElementById('out').children[i].append(`Thiếu img/${i+1}.png (chữ ${c[0]}) `);
+  document.getElementById('out').append(document.createElement('span'));
+  img.src=`img/${i+1}.png`;
+});
+</script>

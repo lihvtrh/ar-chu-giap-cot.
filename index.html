@@ -1,0 +1,314 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR Chữ Giáp Cốt</title>
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+<style>
+body{margin:0;font:16px/1.5 system-ui;background:#f6efe2;color:#2b2118}
+main{max-width:600px;margin:auto;padding:16px}
+.c{background:#fff;border-radius:12px;padding:12px;margin:12px 0}
+button{font:inherit;padding:12px 16px;border:0;border-radius:8px;background:#8b2e1f;color:#fff}
+button:disabled{opacity:.4}
+input,select{font:inherit;padding:8px;width:100%;box-sizing:border-box}
+.g{width:140px;height:140px;object-fit:contain;display:block;margin:auto}
+label{display:inline-block;margin-right:14px}
+#ar{position:fixed;inset:0;z-index:0;overflow:hidden}
+#snd{position:fixed;right:12px;bottom:12px;z-index:2;font-size:22px}
+#done{position:fixed;top:8px;right:8px;z-index:2}
+</style></head><body><main id="app"></main>
+<script src="data.js"></script>
+<script>
+const app=document.getElementById('app'), $=s=>document.querySelector(s);
+const data={start:new Date().toISOString(),views:{}};
+const shuffle=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
+const show=h=>{app.innerHTML=h;scrollTo(0,0)};
+const card=i=>{const [h,p,m,s,c]=CHARS[i];return `<h2>${h} (${p}): ${m}</h2><p><b>Hình → nghĩa:</b> ${s}</p><p><b>Bối cảnh:</b> ${c}</p><button onclick="say('${h}')">🔊 Nghe</button>`};
+const safeId=()=>String(data.id||'hocvien').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\W+/g,'_');
+async function sendRaw(o){ // gửi, ưu tiên đọc phản hồi; nếu trình duyệt chặn đọc thì gửi dự phòng (script tự loại bản trùng nhờ uid)
+  if(!CONFIG.SHEET_URL) return {ok:false,text:'Chưa dán SHEET_URL vào data.js'};
+  o.uid=o.uid||(Date.now()+'-'+Math.random().toString(36).slice(2,8));
+  const body=JSON.stringify(o);
+  try{
+    const r=await fetch(CONFIG.SHEET_URL,{method:'POST',body});
+    const t=(await r.text()).trim();
+    return {ok:t==='ok',text:t.slice(0,300)};
+  }catch(e){
+    try{
+      await fetch(CONFIG.SHEET_URL,{method:'POST',mode:'no-cors',body});
+      return {ok:null,text:'Đã gửi bằng chế độ dự phòng nhưng chưa xác nhận được ('+e.message+'). Hãy kiểm tra Sheet.'};
+    }catch(e2){return {ok:false,text:'Không kết nối được: '+e2.message}}
+  }
+}
+function toast(m,ms=6000){const d=document.createElement('div');d.textContent=m;d.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:9;background:#000d;color:#fff;padding:10px;border-radius:8px;text-align:center';document.body.append(d);setTimeout(()=>d.remove(),ms)}
+async function push(phase){ // 'pre' -> sheet trước, 'post' -> sheet sau
+  const o={phase,time:new Date().toLocaleString('vi-VN'),name:data.name,group:data.group};
+  Object.keys(data).forEach(k=>{if(k.startsWith(phase+'_'))o[k]=data[k]});
+  if(phase==='post'){o.pre_score=data.pre_score;o.learn_seconds=data.learn_seconds;o.views=data.views;o.helpful=data.helpful;o.difficulty=data.difficulty}
+  try{localStorage.setItem(`ar_${phase}_${safeId()}`,JSON.stringify(o))}catch(e){}
+  if(data.id==='demo') return {ok:false,text:'chế độ demo không gửi'};
+  return sendRaw(o);
+}
+// Âm thanh trong không gian AR: dùng file audio/n.mp3 nếu có, không thì máy tự đọc chữ Hán (zh-CN)
+const AUD=new Audio(); let AUDIO_OK=[]; const lastPlay={};
+function unlockAudio(){ // gọi ngay trong lúc người dùng bấm nút để trình duyệt cho phép tự phát tiếng
+  try{AUD.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';AUD.play().catch(()=>{})}catch(e){}
+  try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}
+}
+let ZH=null,warnedTTS=false;
+function pickVoice(){try{const v=speechSynthesis.getVoices()||[];ZH=v.find(x=>/^zh[-_]CN/i.test(x.lang))||v.find(x=>/^zh|cmn/i.test(x.lang))||null}catch(e){}}
+try{pickVoice();speechSynthesis.addEventListener('voiceschanged',pickVoice)}catch(e){}
+function sayTTS(i){
+  if(!window.speechSynthesis||typeof SpeechSynthesisUtterance==='undefined'){toast('Trình duyệt này không hỗ trợ đọc tiếng. Hãy mở bằng Safari hoặc Chrome.');return}
+  pickVoice();
+  if(!ZH&&!warnedTTS){warnedTTS=true;toast('Máy chưa có giọng đọc tiếng Trung. Hãy cài giọng Chinese trong Cài đặt, hoặc dùng file audio.')}
+  const u=new SpeechSynthesisUtterance(CHARS[i][0]);u.lang=ZH?ZH.lang:'zh-CN';if(ZH)u.voice=ZH;u.rate=.8;u.volume=1;
+  const go=()=>{try{speechSynthesis.resume();speechSynthesis.speak(u)}catch(e){}};
+  if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();setTimeout(go,80)}else go();
+}
+function playChar(i,force){
+  const now=Date.now(); if(!force&&now-(lastPlay[i]||0)<6000) return; lastPlay[i]=now;
+  if(AUDIO_OK[i]){AUD.src=`audio/${i+1}.mp3`;AUD.play().catch(()=>sayTTS(i))} else sayTTS(i);
+}
+function say(t){const u=new SpeechSynthesisUtterance(t);u.lang='zh-CN';speechSynthesis.speak(u)}
+const log=i=>data.views[CHARS[i][0]]=(data.views[CHARS[i][0]]||0)+1;
+
+show(`<h1>Khám phá chữ Giáp Cốt</h1><p>Thông tin chỉ được nhóm nghiên cứu sử dụng cho mục đích khoa học. Bạn có thể dừng bất kỳ lúc nào.</p>
+<input id="name" placeholder="Họ và tên" autocomplete="name"><p><label><input type="checkbox" id="ok"> Tôi đồng ý tham gia</label></p><button onclick="begin()">Bắt đầu</button>`);
+if(new URLSearchParams(location.search).has('testsheet')){
+  show('<h2>Kiểm tra kết nối Google Sheet</h2><p>Bấm nút để gửi 1 dòng thử (tên "TEST") vào cả 2 Sheet.</p><button id="tb">Gửi thử</button><pre id="tr" style="white-space:pre-wrap"></pre>');
+  $('#tb').onclick=async()=>{const base={time:new Date().toLocaleString('vi-VN'),name:'TEST',group:'AR'};
+    $('#tr').textContent='Đang gửi...';
+    const a=await sendRaw({...base,phase:'pre',pre_score:0}), b=await sendRaw({...base,phase:'post',post_score:0});
+    $('#tr').textContent='Sheet TRƯỚC: '+JSON.stringify(a)+'\nSheet SAU: '+JSON.stringify(b)};
+}
+if(new URLSearchParams(location.search).has('testsound')){
+  const vs=()=>((window.speechSynthesis&&speechSynthesis.getVoices())||[]);
+  show('<h2>Kiểm tra âm thanh</h2><button id="ts">🔊 Nghe thử chữ 日</button><pre id="tv" style="white-space:pre-wrap"></pre>');
+  const info=()=>{const z=vs().filter(v=>/^zh|cmn/i.test(v.lang));$('#tv').textContent='Hỗ trợ đọc tiếng: '+(window.speechSynthesis?'có':'KHÔNG')+'\nSố giọng đọc: '+vs().length+'\nGiọng tiếng Trung: '+(z.length?z.map(v=>v.name+' ('+v.lang+')').join(', '):'chưa có')};
+  info(); try{speechSynthesis.addEventListener('voiceschanged',info)}catch(e){}
+  $('#ts').onclick=()=>{unlockAudio();playChar(0,true);info()};
+}
+function begin(){
+  if(new URLSearchParams(location.search).has('demo')){data.id=data.name='demo';data.group='AR';return learn()}
+  data.name=$('#name').value.trim(); data.id=data.name; if(!data.name||!$('#ok').checked) return alert('Hãy nhập họ tên và đồng ý tham gia.');
+  // Nhóm do người điều phối gán qua link ?g=AR hoặc ?g=DC; nếu không có thì ngẫu nhiên
+  const g=new URLSearchParams(location.search).get('g');
+  data.group=['AR','DC'].includes(g)?g:(Math.random()<.5?'AR':'DC');
+  test('pre',learn);
+}
+function test(phase,next){
+  const order=shuffle(CHARS.map((_,i)=>i));
+  let h=`<h2>${phase==='pre'?'Trước':'Sau'} trải nghiệm</h2><form id="f">`;
+  order.forEach((i,n)=>{
+    const opts=shuffle([i,...shuffle(order.filter(j=>j!==i)).slice(0,3)]);
+    h+=`<div class="c">Câu ${n+1}. Chữ này nghĩa là gì?<img class="g" src="img/${i+1}.png">`+
+      opts.map(j=>`<label><input required type="radio" name="q${i}" value="${j}"> ${CHARS[j][2]}</label>`).join('')+
+      `<label><input type="radio" name="q${i}" value="-1"> Không biết</label></div>`;
+  });
+  LIKERT.forEach(([k,t])=>h+=`<div class="c">${t}<br><small>1 = rất không đồng ý, 5 = rất đồng ý</small><br>`+
+    [1,2,3,4,5].map(v=>`<label><input required type="radio" name="${k}" value="${v}">${v}</label>`).join('')+'</div>');
+  show(h+'<button>Tiếp tục</button></form>');
+  $('#f').onsubmit=e=>{e.preventDefault();
+    const a=Object.fromEntries(new FormData(e.target));
+    data[phase+'_score']=CHARS.filter((_,i)=>a['q'+i]==i).length;
+    CHARS.forEach((c,i)=>data[phase+'_q'+(i+1)]=a['q'+i]==i?1:0);
+    LIKERT.forEach(([k])=>data[phase+'_'+k]=+a[k]);
+    if(phase==='pre') push('pre').then(r=>toast(r.ok?'Đã lưu khảo sát trước ✓':(r.ok===null?'Đã gửi khảo sát trước (chưa xác nhận được)':'Chưa lưu được khảo sát trước: '+r.text)));
+    next();
+  };
+}
+function learn(){
+  unlockAudio();
+  const t0=Date.now();
+  const finish=()=>{
+    if(new URLSearchParams(location.search).has('demo')) return location.reload();
+    const left=Math.ceil(CONFIG.MIN_SECONDS-(Date.now()-t0)/1000);
+    if(left>0) return alert(`Hãy tiếp tục khám phá thêm ${left} giây.`);
+    data.learn_seconds=Math.round((Date.now()-t0)/1000);
+    const s=$('a-scene'); if(s){s.systems['mindar-image-system'].stop();s.renderer.dispose()}
+    $('#wrap')?.remove(); app.hidden=false; test('post',survey);
+  };
+  window.finishLearn=finish;
+  if(data.group==='DC'){
+    show('<h2>Đọc tài liệu</h2>'+CHARS.map((_,i)=>`<div class="c"><img class="g" src="img/${i+1}.png">${card(i)}</div>`).join('')+'<button onclick="finishLearn()">Tôi đã học xong</button>');
+    CHARS.forEach((_,i)=>log(i)); return;
+  }
+  app.hidden=true;
+  const probe=u=>new Promise(r=>{const m=new Image();m.onload=()=>r(true);m.onerror=()=>r(false);m.src=u});
+  const cv=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));return c.toDataURL()};
+  const FONT="KaiTi,STKaiti,'Noto Serif SC',serif";
+  const khai=ch=>cv(256,256,x=>{x.fillStyle='#2b2118';x.font=`190px ${FONT}`;x.textAlign='center';x.textBaseline='middle';x.fillText(ch,128,136)});
+  const lab=(a,b)=>cv(400,140,x=>{x.fillStyle='#f3e3b8';x.fillRect(0,0,400,140);x.fillStyle='#2b2118';x.textAlign='center';x.font=`bold 66px ${FONT}`;x.fillText(a,200,60);x.font='40px system-ui';x.fillText(b,200,116)});
+  const arrow=cv(128,128,x=>{x.fillStyle='#ffc34d';x.font='100px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText('→',64,68)});
+  const TRAD={'马':'馬','鱼':'魚'};
+  const ST=[['giap','甲骨文','Giáp Cốt văn'],['kim','金文','Kim văn'],['tieu','小篆','Tiểu triện'],['khai','楷体','Khải thể']];
+  const wrap=(x,t,px,py,mw,lh)=>{let l='';for(const w of t.split(' ')){const q=l?l+' '+w:w;if(x.measureText(q).width>mw&&l){x.fillText(l,px,py);py+=lh;l=w}else l=q}x.fillText(l,px,py)};
+  const box=(x,w,h,r)=>{x.fillStyle='rgba(11,16,38,.9)';x.beginPath();x.roundRect(4,4,w-8,h-8,r);x.fill();x.strokeStyle='#d9a441';x.lineWidth=5;x.stroke()};
+  const Q=new URLSearchParams(location.search);
+  const loadImg=u=>new Promise(r=>{const m=new Image();m.onload=()=>r(m);m.onerror=()=>r(null);m.src=u});
+  const drawSun=(x,bx,by,bw,bh)=>{const cx=bx+bw/2,cy=by+bh/2;x.strokeStyle=x.fillStyle='#ffd27a';x.lineWidth=7;x.lineCap='round';x.beginPath();x.arc(cx,cy,42,0,7);x.fill();for(let k=0;k<12;k++){const a=k*Math.PI/6;x.beginPath();x.moveTo(cx+Math.cos(a)*62,cy+Math.sin(a)*62);x.lineTo(cx+Math.cos(a)*88,cy+Math.sin(a)*88);x.stroke()}};
+  const snd=p=>cv(300,110,x=>{box(x,300,110,55);x.fillStyle='#ffd27a';x.font='bold 52px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText('🔊 '+p,150,58)});
+  const ribbon=t=>cv(400,80,x=>{x.fillStyle='#14193a';x.beginPath();x.roundRect(4,4,392,72,36);x.fill();x.strokeStyle='#ffc34d';x.lineWidth=5;x.stroke();x.fillStyle='#ffd27a';x.font='bold 40px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(t,200,42)});
+  const drawMoon=(x,bx,by,bw,bh)=>{const cx=bx+bw/2,cy=by+bh/2;x.fillStyle='#e8ecf5';x.beginPath();x.arc(cx,cy,70,0,7);x.fill();x.fillStyle='#0f1430';x.beginPath();x.arc(cx+34,cy-14,60,0,7);x.fill()};
+  const panel=(t,b,art,deco,CW=640,txBone=null)=>cv(CW,480,x=>{
+    x.fillStyle='rgba(11,16,38,.92)';x.beginPath();x.roundRect(6,34,CW-12,440,28);x.fill();
+    x.strokeStyle='#d9a441';x.lineWidth=5;x.stroke();
+    x.lineWidth=2;x.strokeStyle='rgba(217,164,65,.5)';x.beginPath();x.roundRect(18,46,CW-36,416,20);x.stroke();
+    let tx=36,tw=CW-72,fs=40,lh=52;
+    if(art){const big=art.big;tx=big?292:250;tw=CW-tx-36;fs=big?37:40;lh=big?48:52;
+      art(x,30,big?96:110,big?248:200,big?364:300)}
+    if(deco){x.strokeStyle='rgba(217,164,65,.5)';x.lineWidth=3;x.beginPath();x.moveTo(370,450);x.lineTo(430,385);x.lineTo(462,415);x.lineTo(515,345);x.lineTo(585,450);x.stroke()}
+    x.fillStyle='#fbe9b7';x.font=`${fs}px system-ui`;x.textAlign='left';x.textBaseline='alphabetic';wrap(x,b,tx,160,tw,lh);
+  });
+  const trim=im=>{ // tìm khung bao quanh phần có hình thật, bỏ viền trong suốt hoặc nền đơn sắc
+    const c=document.createElement('canvas'),W=c.width=im.width,H=c.height=im.height,g=c.getContext('2d');g.drawImage(im,0,0);
+    let d;try{d=g.getImageData(0,0,W,H).data}catch(e){return [0,0,W,H]}
+    const px=(x,y)=>{const i=(y*W+x)*4;return [d[i],d[i+1],d[i+2],d[i+3]]}, bg=px(0,0);
+    const isBg=p=>p[3]<24||(bg[3]>200&&Math.abs(p[0]-bg[0])+Math.abs(p[1]-bg[1])+Math.abs(p[2]-bg[2])<60);
+    let x0=W,y0=H,x1=0,y1=0;
+    for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2)if(!isBg(px(x,y))){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+    return (x1>x0&&y1>y0)?[x0,y0,x1-x0+1,y1-y0+1]:[0,0,W,H];
+  };
+  const panelEnt=(t,b,art,deco,big=true)=>{
+    let fn=art;
+    if(art&&typeof art!=='function'){ // ảnh giáp cốt: vẽ gọn trong khung, bên trái
+      const im=art;
+      const [sx,sy,sw,sh]=trim(im);
+      fn=(x,bx,by,bw,bh)=>{const k=Math.min(bw/sw,bh/sh);x.drawImage(im,sx,sy,sw,sh,bx+(bw-sw*k)/2,by+(bh-sh*k)/2,sw*k,sh*k)};
+      fn.big=big;
+    }
+    return `<a-image src="${panel(t,b,fn,deco)}" width="0.66" height="0.495"></a-image><a-image src="${ribbon(t)}" width="0.4125" height="0.0825" position="0 ${0.495/2-0.043} 0.01"></a-image>`;
+  };
+  const title=(c,p,m)=>cv(1100,200,x=>{box(x,1100,200,96);x.fillStyle='#ffd27a';x.textAlign='center';x.textBaseline='middle';x.font=`150px ${FONT}`;x.fillText(c,160,104);x.font='bold 76px system-ui';x.fillText(`— ${p} — ${m.toUpperCase()}`,650,80);x.font=`44px ${FONT}`;x.fillStyle='#fbe9b7';x.fillText('汉字的起源与文化价值',650,152)});
+  const caption=c=>cv(1200,120,x=>{box(x,1200,120,50);x.fillStyle='#ffd27a';x.textAlign='center';x.textBaseline='middle';x.font='bold 48px system-ui';x.fillText(`Quá trình phát triển của chữ ${c}`,600,40);x.font=`42px ${FONT}`;x.fillText(`${c}字的演变历程`,600,90)});
+  const sunTex=cv(512,256,x=>{x.fillStyle='#ff9a1f';x.fillRect(0,0,512,256);for(let k=0;k<280;k++){x.globalAlpha=.35;x.fillStyle=['#ffd54a','#ff7a1a','#c8350f','#ffe9a0'][k%4];x.beginPath();x.arc(Math.random()*512,Math.random()*256,8+Math.random()*34,0,7);x.fill()}});
+  const moonTex=cv(512,256,x=>{x.fillStyle='#cfd3da';x.fillRect(0,0,512,256);for(let k=0;k<200;k++){x.globalAlpha=.35;x.fillStyle=['#9aa0ab','#e8eaee','#7f8591'][k%3];x.beginPath();x.arc(Math.random()*512,Math.random()*256,6+Math.random()*26,0,7);x.fill()}});
+  const orb=cv(256,256,x=>{const g=x.createRadialGradient(110,110,10,128,128,120);g.addColorStop(0,'#fff3b0');g.addColorStop(.5,'#ffb020');g.addColorStop(1,'rgba(255,90,0,0)');x.fillStyle=g;x.fillRect(0,0,256,256)});
+  const SCALE=+Q.get('s')||1.5;           // &s=2 để phóng to hơn
+  const R=Q.get('r')===null?40:+Q.get('r'); // góc nghiêng: 0 = nằm phẳng trên thẻ, 90 = đứng thẳng; &r=20 nằm thấp hơn
+
+  // ===== Vật thể obj{n}.png dạng khối 3D: 12 lớp tạo độ dày, xoay 360° để nhìn từ mọi hướng, bay lên xuống, sóng lan, chữ Khải thể quay quanh, chạm vào để nổ sáng =====
+  const FXD={c:'#ffc34d',bob:[0.04,1800],spin:14000,wig:[0,0],p:'sparks'};
+  const FX={ // theo thứ tự chữ (0 = 日 ...)
+    2:{c:'#b8e0a0',bob:[0.025,2600],spin:18000,wig:[0,0],p:'sparks'},    // 山
+    3:{c:'#6fd0ff',bob:[0.04,1600],spin:12000,wig:[4,1400],p:'bubbles'},  // 水
+    4:{c:'#ffc34d',bob:[0.04,1800],spin:11000,wig:[0,0],p:'sparks'},     // 人
+    5:{c:'#8de07a',bob:[0.02,2400],spin:16000,wig:[5,2200],p:'sparks'},  // 木
+    6:{c:'#ffb070',bob:[0.07,700],spin:9000,wig:[6,700],p:'sparks'},     // 马
+    7:{c:'#7fd8ff',bob:[0.05,1500],spin:8000,wig:[10,650],p:'bubbles'},  // 鱼
+    8:{c:'#f2f2ff',bob:[0.05,1100],spin:12000,wig:[4,1100],p:'sparks'},  // 羊
+    9:{c:'#9ec8ff',bob:[0.03,2000],spin:15000,wig:[0,0],p:'drops'}       // 雨
+  };
+  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const objFX=(i,n)=>{
+    const f=FX[i]||FXD, c=f.c, Z=0.42, N=12, gap=0.01, ch=CHARS[i][0], tag=khai(TRAD[ch]||ch);
+    let L='';
+    for(let k=0;k<N;k++){const v=Math.round(55+200*k/(N-1)).toString(16).padStart(2,'0');
+      L+=`<a-image ${k===N-1?'class="clickable" data-obj="1" ':''}src="img/obj${n}.png" width="0.55" height="0.55" position="0 0 ${(-(N-1-k)*gap).toFixed(3)}" material="color:#${v}${v}${v};alphaTest:0.35;side:double"></a-image>`}
+    const wig=f.wig[0]?` animation__w="property:rotation;from:0 0 -${f.wig[0]};to:0 0 ${f.wig[0]};dir:alternate;loop:true;dur:${f.wig[1]};easing:easeInOutSine"`:'';
+    let T='';for(let k=0;k<3;k++){const a=k*2*Math.PI/3;
+      T+=`<a-entity position="${(0.58*Math.cos(a)).toFixed(3)} ${(0.58*Math.sin(a)).toFixed(3)} ${(Z+0.05).toFixed(2)}"><a-entity animation="property:rotation;to:0 0 -360;loop:true;dur:14000;easing:linear"><a-plane color="#fff8e8" material="shader:flat;opacity:.9" width="0.14" height="0.14" rotation="${R} 0 0"></a-plane><a-image src="${tag}" width="0.12" height="0.12" rotation="${R} 0 0" position="0 0 0.004"></a-image></a-entity></a-entity>`}
+    let h=`<a-circle radius="0.2" color="#000" material="shader:flat;opacity:.35" scale="1 0.45 1" position="0 0.1 0.012" animation="property:scale;to:0.8 0.36 1;dir:alternate;loop:true;dur:${f.bob[1]};easing:easeInOutSine"></a-circle>
+      <a-ring radius-inner="0.5" radius-outer="0.515" color="${c}" material="shader:flat;transparent:true;opacity:.6" position="0 0.1 0.009" animation__r="property:scale;from:0.3 0.3 1;to:1.35 1.35 1;loop:true;dur:2600;easing:easeOutQuad" animation__o="property:material.opacity;from:0.6;to:0;loop:true;dur:2600;easing:easeOutQuad"></a-ring>
+      <a-image src="#orb" width="0.9" height="0.9" position="0 0.1 ${(Z-0.06).toFixed(2)}" rotation="${R} 0 0" material="color:${c};opacity:.45;depthWrite:false" animation="property:scale;to:1.15 1.15 1;dir:alternate;loop:true;dur:2200;easing:easeInOutSine"></a-image>
+      <a-torus radius="0.36" radius-tubular="0.004" position="0 0.1 ${Z}" rotation="75 0 0" color="${c}" material="shader:flat" animation="property:rotation;to:75 0 360;loop:true;dur:12000;easing:linear"></a-torus>
+      <a-torus radius="0.48" radius-tubular="0.003" position="0 0.1 ${Z}" rotation="105 0 0" color="${c}" material="shader:flat;opacity:.6" animation="property:rotation;to:105 0 -360;loop:true;dur:18000;easing:linear"></a-torus>
+      <a-entity position="0 0.1 0" animation="property:rotation;to:0 0 360;loop:true;dur:14000;easing:linear">${T}</a-entity>
+      <a-entity position="0 0.1 ${Z}" animation__b="property:position;to:0 0.1 ${(Z+f.bob[0]).toFixed(3)};dir:alternate;loop:true;dur:${f.bob[1]};easing:easeInOutSine"><a-entity animation__s="property:rotation;to:0 0 360;loop:true;dur:${f.spin};easing:linear"><a-entity data-burst rotation="${R} 0 0" animation__x="property:scale;from:1 1 1;to:1.3 1.3 1.3;dur:220;dir:alternate;loop:2;startEvents:burst"><a-entity${wig}>${L}</a-entity></a-entity></a-entity></a-entity>`;
+    if(f.p==='sparks'){
+      let sp='';for(let k=0;k<8;k++){const a=k/8*Math.PI*2,r=0.44;
+        sp+=`<a-sphere radius="0.014" color="${c}" material="shader:flat" position="${(r*Math.cos(a)).toFixed(3)} ${(r*Math.sin(a)).toFixed(3)} ${rnd(-0.18,0.2).toFixed(3)}" animation="property:scale;to:1.9 1.9 1.9;dir:alternate;loop:true;dur:${Math.round(rnd(500,1000))}"></a-sphere>`}
+      h+=`<a-entity position="0 0.1 ${Z}" animation="property:rotation;to:0 0 360;loop:true;dur:9000;easing:linear">${sp}</a-entity>`;
+    }else{ // giọt mưa rơi hoặc bong bóng nổi lên
+      const down=f.p==='drops';
+      for(let k=0;k<12;k++){const x=rnd(-0.55,0.55).toFixed(2),y=rnd(-0.4,0.4).toFixed(2),z0=down?0.95:0.05,z1=down?0.05:0.9;
+        h+=`<a-sphere radius="${down?0.01:0.018}" color="${down?'#bfe0ff':'#d6f2ff'}" material="shader:flat;opacity:.75" scale="${down?'1 1 3':'1 1 1'}" position="${x} ${y} ${z0}" animation="property:position;to:${x} ${y} ${z1};loop:true;dur:${Math.round(rnd(1200,2200))};delay:${Math.round(rnd(0,1500))};easing:linear"></a-sphere>`}
+    }
+    return h;
+  };
+  (async()=>{
+    let html='';
+    AUDIO_OK=await Promise.all(CHARS.map((_,k)=>fetch(`audio/${k+1}.mp3`,{method:'HEAD'}).then(r=>r.ok).catch(()=>false)));
+    const stars=()=>Array.from({length:16},()=>`<a-sphere radius="${(0.004+Math.random()*0.006).toFixed(3)}" color="#fff" material="shader:flat" position="${(Math.random()*1.6-0.8).toFixed(2)} ${(Math.random()*1.4-0.7).toFixed(2)} ${(Math.random()*0.8+0.1).toFixed(2)}"></a-sphere>`).join('');
+    const buildChar=async i=>{
+      const n=i+1,[ch,py,mn,sh,ctx]=CHARS[i], src={giap:`img/${n}.png`,kim:`img/${n}_kim.png`,tieu:`img/${n}_tieu.png`,khai:null};
+      const ok=await Promise.all([probe(`img/obj${n}.png`),...ST.slice(0,3).map(q=>probe(src[q[0]])),probe(`img/${n}_khai.png`)]);
+      const bone=await loadImg(`img/bone${n}.png`), icon=await loadImg(`img/icon${n}.png`);
+      src.khai=ok[4]?`img/${n}_khai.png`:khai(TRAD[ch]||ch);
+      const pop=(d,dur)=>`scale="0 0 0" data-pop animation="property:scale;from:0 0 0;to:1 1 1;dur:${dur};delay:${d};startEvents:found"`;
+      let e=`<a-entity scale="0 0 0" data-pop animation="property:scale;from:0 0 0;to:${SCALE} ${SCALE} ${SCALE};dur:450;startEvents:found">
+        <a-circle radius="0.72" color="#0b1026" material="shader:flat;opacity:.6" position="0 0 0.003"></a-circle>
+        <a-ring radius-inner="0.70" radius-outer="0.72" color="#ffc34d" material="shader:flat" position="0 0 0.006"></a-ring>
+        <a-ring radius-inner="0.46" radius-outer="0.465" color="#ffc34d" material="shader:flat;opacity:.5" position="0 0 0.006"></a-ring>
+        <a-image src="${caption(ch)}" width="1.0" height="0.1" position="0 -0.66 0.01"></a-image>
+        <a-entity position="0 0.55 0.6" rotation="${R} 0 0"><a-image src="${title(ch,py,mn)}" width="1.1" height="0.2"></a-image></a-entity>
+        <a-entity position="-0.86 0.1 0" rotation="0 0 35"><a-entity position="0 0 0.3" rotation="${R} 0 0">${panelEnt('Nguồn gốc',sh,bone,false)}</a-entity></a-entity>
+        <a-entity position="0.86 0.1 0" rotation="0 0 -35"><a-entity position="0 0 0.3" rotation="${R} 0 0">${panelEnt('Ý nghĩa văn hóa',ctx,icon||[drawSun,drawMoon][i]||null,true,false)}</a-entity></a-entity>
+        <a-entity animation="property:rotation;to:0 0 360;loop:true;dur:80000;easing:linear">${stars()}</a-entity>
+        <a-entity position="0 -0.82 0.1" rotation="${R} 0 0" animation="property:scale;to:1.1 1.1 1.1;dir:alternate;loop:true;dur:700;easing:easeInOutSine"><a-image class="clickable" data-snd="${i}" src="${snd(py)}" width="0.3" height="0.11"></a-image></a-entity>`;
+      if(i===0||(i===1&&!ok[0])) e+=`<a-entity animation="property:position;to:0 0 0.04;dir:alternate;loop:true;dur:2000;easing:easeInOutSine">
+          <a-sphere radius="0.24" position="0 0.1 0.38" material="shader:flat;src:#${i===0?'sun':'moon'}" animation="property:rotation;to:0 360 0;loop:true;dur:20000;easing:linear"></a-sphere>
+          <a-torus radius="0.36" radius-tubular="0.004" position="0 0.1 0.38" rotation="75 0 0" color="${i===0?'#ffc34d':'#cdd6ff'}" material="shader:flat" animation="property:rotation;to:75 0 360;loop:true;dur:12000;easing:linear"></a-torus>
+          <a-torus radius="0.48" radius-tubular="0.003" position="0 0.1 0.38" rotation="105 0 0" color="${i===0?'#ffc34d':'#cdd6ff'}" material="shader:flat;opacity:.6" animation="property:rotation;to:105 0 -360;loop:true;dur:18000;easing:linear"></a-torus></a-entity>`;
+      else if(ok[0]) e+=objFX(i,n);
+      ST.forEach((st,k)=>{
+        const x=-0.54+k*0.36, d=450+k*250, has=k===3||ok[k+1];
+        e+=`<a-box width="0.32" height="0.14" depth="0.02" color="#d9a441" material="shader:flat" position="${x} -0.38 0.01"></a-box>
+        <a-entity position="${x} -0.38 0.02" rotation="${R} 0 0" ${pop(d,500)} animation__f="property:position;to:${x} -0.38 0.06;dir:alternate;loop:true;dur:${1800+k*300};easing:easeInOutSine">
+          <a-image src="#orb" width="0.55" height="0.55" position="0 0.3 -0.02" material="opacity:.55"></a-image>
+          <a-plane color="#fff8e8" material="shader:flat" width="0.3" height="0.3" position="0 0.3 0"></a-plane>
+          ${has?`<a-image src="${src[st[0]]}" width="0.28" height="0.28" position="0 0.3 0.01"></a-image>`:''}
+          <a-image src="${lab(st[1],st[2])}" width="0.32" height="0.112" position="0 0.085 0.01"></a-image></a-entity>`;
+        if(k<3) e+=`<a-image src="#arr" width="0.1" height="0.1" position="${x+0.18} -0.38 0.25" rotation="${R} 0 0" ${pop(d+120,300)}></a-image>`;
+      });
+      return e+'</a-entity>';
+    };
+    html=CHARS.map((c,i)=>`<a-entity mindar-image-target="targetIndex:${i}" data-i="${i}" data-ch="${c[0]}"></a-entity>`).join('');
+    document.body.insertAdjacentHTML('beforeend',`<div id="wrap"><div id="ar"><a-scene embedded mindar-image="imageTargetSrc:targets.mind;maxTrack:1;warmupTolerance:2;missTolerance:5" vr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+      <a-assets><img id="sun" src="${sunTex}"><img id="moon" src="${moonTex}"><img id="arr" src="${arrow}"><img id="orb" src="${orb}"></a-assets>
+      <a-camera position="0 0 0" look-controls="enabled:false" cursor="rayOrigin:mouse;fuse:false" raycaster="objects:.clickable;far:10"></a-camera>${html}</a-scene></div>
+      <button id="done" onclick="finishLearn()">Xong</button><button id="snd" hidden>🔊</button></div>`);
+    document.querySelectorAll('[data-snd]').forEach(el=>el.addEventListener('click',()=>playChar(+el.dataset.snd,true)));
+    const sc=$('a-scene'), st=document.createElement('div');
+    st.style.cssText='position:fixed;left:0;right:0;top:45%;z-index:3;text-align:center;color:#fff;background:#000a;padding:12px;font:16px system-ui';
+    st.textContent='Đang bật camera…'; $('#wrap').append(st);
+    sc.addEventListener('arReady',()=>{st.textContent='Hướng camera vào thẻ chữ'+(_N>0?' (Link đang có n='+_N+': chỉ dùng '+_N+' chữ đầu. Bỏ "&n='+_N+'" khỏi link để dùng đủ 10 chữ)':'');setTimeout(()=>st.remove(),_N>0?9000:4000)});
+    sc.addEventListener('arError',()=>{st.textContent='Không bật được AR. Kiểm tra: đã cho phép camera chưa, file targets.mind đã nằm cùng thư mục index.html chưa.'});
+    let ACTIVE=-1;
+    const popOff=el=>el.querySelectorAll('[data-pop]').forEach(q=>q.setAttribute('scale','0 0 0'));
+    document.querySelectorAll('[data-i]').forEach(el=>{
+      el.addEventListener('targetFound',async()=>{
+        const i=+el.dataset.i; ACTIVE=i; log(i); toast('Đã nhận thẻ '+(i+1)+': '+CHARS[i][0],1500);
+        document.querySelectorAll('[data-i]').forEach(o=>{if(o!==el)popOff(o)}); // ẩn cảnh của thẻ khác
+        const b=$('#snd'); b.hidden=false; b.onclick=()=>playChar(i,true);
+        if(!el.dataset.built){
+          el.dataset.built='1';
+          el.insertAdjacentHTML('beforeend',await buildChar(i));
+          el.querySelectorAll('[data-snd]').forEach(q=>q.addEventListener('click',()=>playChar(+q.dataset.snd,true)));
+          el.querySelectorAll('[data-obj]').forEach(q=>q.addEventListener('click',()=>{const g=el.querySelector('[data-burst]');if(g)g.emit('burst')}));
+          const g=el.lastElementChild;
+          if(!g.hasLoaded) await Promise.race([new Promise(r=>g.addEventListener('loaded',r,{once:true})),new Promise(r=>setTimeout(r,900))]);
+        }
+        if(ACTIVE!==i) return; // thẻ đã rời đi hoặc đã chuyển sang thẻ khác
+        playChar(i);
+        el.querySelectorAll('[data-pop]').forEach(q=>q.emit('found'));
+      });
+      el.addEventListener('targetLost',()=>{
+        const i=+el.dataset.i; popOff(el);
+        if(ACTIVE===i){ACTIVE=-1;$('#snd').hidden=true;try{speechSynthesis.cancel();AUD.pause()}catch(e){}}
+      });
+    });
+  })();
+}
+function survey(){
+  show(`<h2>Cảm nhận</h2><p>Điều gì giúp bạn hiểu chữ rõ hơn?</p><input id="a1"><p>Khó khăn hoặc góp ý?</p><input id="a2"><p></p><button onclick="send()">Gửi</button>`);
+}
+async function send(){
+  data.helpful=$('#a1').value; data.difficulty=$('#a2').value; data.views=JSON.stringify(data.views);
+  const r=await push('post');
+  const note=r.ok?'Đã gửi kết quả. Bạn vẫn có thể tải bản sao bên dưới.':(r.ok===null?'Đã gửi kết quả nhưng chưa xác nhận được. Bạn nên tải bản sao CSV bên dưới.':('Chưa gửi được lên Google Sheet ('+r.text+'). Hãy tải file CSV bên dưới và gửi cho nhóm nghiên cứu.'));
+  const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+  const csv='\ufeff'+Object.keys(data).join(',')+'\n'+Object.values(data).map(q).join(',');
+  show(`<h2>Cảm ơn bạn!</h2><p>${note}</p><a download="${safeId()}.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(csv)}">Tải kết quả (CSV)</a>`);
+}
+</script></body></html>
