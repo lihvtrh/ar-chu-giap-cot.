@@ -1,11 +1,22 @@
 <!doctype html><meta charset="utf-8"><title>Tạo thẻ AR</title>
-<p>Bấm vào từng thẻ để tải về (card01 → card10).</p><div id="out"></div>
+<p>Bấm vào từng thẻ để tải về, hoặc tải tất cả một lần:</p><p><button id="zip" style="font-size:18px;padding:10px 16px">⬇ Tải tất cả thẻ (cards.zip)</button> <span id="zs"></span></p><div id="out"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="data.js"></script>
 <script>
+const done=[];
+document.getElementById('zip').onclick=async()=>{
+  const zs=document.getElementById('zs');
+  if(typeof JSZip==='undefined'){zs.textContent='Không tải được thư viện zip, hãy bấm từng thẻ.';return}
+  const z=new JSZip();let n=0;
+  for(let i=0;i<done.length;i++){if(!done[i])continue;const b=await new Promise(r=>done[i].toBlob(r,'image/png'));z.file('card'+String(i+1).padStart(2,'0')+'.png',b);n++}
+  if(!n){zs.textContent='Chưa có thẻ nào (thiếu ảnh trong img/).';return}
+  const blob=await z.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='cards.zip';a.click();zs.textContent='Đã tạo cards.zip gồm '+n+' thẻ.';
+};
 CHARS.forEach((c,i)=>{
   const img=new Image();
   img.onload=()=>{
-    const cv=document.createElement('canvas');cv.width=800;cv.height=1100;const x=cv.getContext('2d');
+    const Q=+new URLSearchParams(location.search).get('q')||1; // ?q=0.6 để tạo thẻ nhỏ hơn, file targets.mind nhẹ hơn
+    const cv=document.createElement('canvas');cv.width=Math.round(800*Q);cv.height=Math.round(1100*Q);const x=cv.getContext('2d');x.scale(Q,Q);
     let s=(i+1)*9301; const r=n=>(s=(s*16807)%2147483647)%n;
     x.fillStyle='#e9d9b5';x.fillRect(0,0,800,1100);
     // hoa văn riêng cho từng thẻ để MindAR có đủ điểm đặc trưng
@@ -14,6 +25,7 @@ CHARS.forEach((c,i)=>{
     x.fillStyle='#fff8e8';x.fillRect(150,250,500,520);
     const k=Math.min(420/img.width,420/img.height);
     x.drawImage(img,400-img.width*k/2,510-img.height*k/2,img.width*k,img.height*k);
+    done[i]=cv;
     const a=document.createElement('a');a.download=`card${String(i+1).padStart(2,'0')}.png`;a.href=cv.toDataURL();
     cv.style.width='200px';a.append(cv);document.getElementById('out').children[i].append(a);
   };

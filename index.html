@@ -1,5 +1,7 @@
 <!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#8b2e1f">
 <title>AR Chữ Giáp Cốt</title>
 <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
@@ -15,9 +17,83 @@ label{display:inline-block;margin-right:14px}
 #ar{position:fixed;inset:0;z-index:0;overflow:hidden}
 #snd{position:fixed;right:12px;bottom:12px;z-index:2;font-size:22px}
 #done{position:fixed;top:8px;right:8px;z-index:2}
+.lk{display:flex;gap:4px;margin-top:8px}.lk label{flex:1;display:flex;flex-direction:column;align-items:center;text-align:center;margin:0;font-size:12px;line-height:1.25;cursor:pointer}.lk b{font-size:17px}.lk span{margin-top:2px}
 </style></head><body><main id="app"></main>
+<script>
+if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));}
+</script>
 <script src="data.js"></script>
 <script>
+// ===== Tách nền tự động + dựng khối 3D từ ảnh obj{n}.png =====
+function removeBg(p,W,H){ // p: dữ liệu RGBA. Ảnh đã trong suốt thì giữ nguyên
+  let tr=0,cnt=0; const chk=(x,y)=>{cnt++;if(p[(y*W+x)*4+3]<40)tr++};
+  for(let x=0;x<W;x++){chk(x,0);chk(x,H-1)} for(let y=1;y<H-1;y++){chk(0,y);chk(W-1,y)}
+  if(tr/cnt>0.3) return;
+  let r=0,g=0,b=0,m=0;
+  for(const [cx,cy] of [[0,0],[W-6,0],[0,H-6],[W-6,H-6]])for(let y=0;y<6;y++)for(let x=0;x<6;x++){const i=((cy+y)*W+cx+x)*4;r+=p[i];g+=p[i+1];b+=p[i+2];m++}
+  r/=m;g/=m;b/=m; const bgs=Math.max(r,g,b)-Math.min(r,g,b), N=W*H;
+  const dbg=new Uint8Array(N), spr=new Uint8Array(N);
+  for(let j=0;j<N;j++){const i=j*4;dbg[j]=Math.max(Math.abs(p[i]-r),Math.abs(p[i+1]-g),Math.abs(p[i+2]-b));spr[j]=Math.max(p[i],p[i+1],p[i+2])-Math.min(p[i],p[i+1],p[i+2])}
+  const seen=new Uint8Array(N), st=new Int32Array(N); let sp=0;
+  const seed=(x,y)=>{const j=y*W+x;if(!seen[j]&&dbg[j]<=60){seen[j]=1;st[sp++]=j}};
+  for(let x=0;x<W;x++){seed(x,0);seed(x,H-1)} for(let y=0;y<H;y++){seed(0,y);seed(W-1,y)}
+  const nb=(j,d)=>{let x=j%W,y=(j/W)|0;if(d===0)x++;else if(d===1)x--;else if(d===2)y++;else y--;return(x<0||y<0||x>=W||y>=H)?-1:y*W+x};
+  while(sp){const j=st[--sp],i=j*4;
+    for(let d=0;d<4;d++){const nj=nb(j,d);if(nj<0||seen[nj])continue;const ni=nj*4;
+      if(Math.max(Math.abs(p[ni]-p[i]),Math.abs(p[ni+1]-p[i+1]),Math.abs(p[ni+2]-p[i+2]))<=10&&dbg[nj]<=85&&spr[nj]<=bgs+24){seen[nj]=1;st[sp++]=nj}}}
+  // vòng 2: ổ nền kín (giữa chân, dưới bụng), chỉ lấy vùng rất giống màu nền và có diện tích vừa phải
+  const cand=new Uint8Array(N),lab=new Uint8Array(N);
+  for(let j=0;j<N;j++)cand[j]=(!seen[j]&&dbg[j]<=40&&spr[j]<=bgs+12)?1:0;
+  for(let s0=0;s0<N;s0++){if(!cand[s0]||lab[s0])continue;lab[s0]=1;st[0]=s0;sp=1;const comp=[];
+    while(sp){const j=st[--sp];comp.push(j);for(let d=0;d<4;d++){const nj=nb(j,d);if(nj>=0&&cand[nj]&&!lab[nj]){lab[nj]=1;st[sp++]=nj}}}
+    if(comp.length>=0.003*N&&comp.length<=0.12*N)for(const j of comp)seen[j]=1;}
+  for(let j=0;j<N;j++)if(seen[j])p[j*4+3]=0;
+  for(let j=0;j<N;j++){if(seen[j]||p[j*4+3]===0)continue;for(let d=0;d<4;d++){const nj=nb(j,d);if(nj>=0&&seen[nj]){p[j*4+3]=90;break}}} // bỏ viền trắng 1 điểm ảnh
+}
+AFRAME.registerComponent('inflate',{
+  schema:{src:{type:'string'},size:{default:0.55},depth:{default:0.07}},
+  init(){
+    const d=this.data,THREE=AFRAME.THREE,el=this.el,img=new Image();
+    img.onload=()=>{
+      const k=Math.min(1,384/Math.max(img.width,img.height)),W=Math.round(img.width*k),H=Math.round(img.height*k);
+      const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,W,H);
+      const id=g.getImageData(0,0,W,H),p=id.data;removeBg(p,W,H);g.putImageData(id,0,0);
+      let x0=W,y0=H,x1=0,y1=0;
+      for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(p[(y*W+x)*4+3]>40){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+      if(x1<=x0||y1<=y0){x0=0;y0=0;x1=W-1;y1=H-1}
+      x0=Math.max(0,x0-3);y0=Math.max(0,y0-3);x1=Math.min(W-1,x1+3);y1=Math.min(H-1,y1+3);
+      const cw=x1-x0+1,ch=y1-y0+1,c2=document.createElement('canvas');c2.width=cw;c2.height=ch;
+      const g2=c2.getContext('2d',{willReadFrequently:true});g2.drawImage(cv,x0,y0,cw,ch,0,0,cw,ch);
+      const q=g2.getImageData(0,0,cw,ch).data;
+      const GW=cw>=ch?72:Math.max(16,Math.round(72*cw/ch)),GH=cw>=ch?Math.max(16,Math.round(72*ch/cw)):72,gw=GW+1,gh=GH+1;
+      const px=(gx,gy)=>((Math.round(gy/GH*(ch-1))*cw)+Math.round(gx/GW*(cw-1)))*4;
+      const dist=new Float32Array(gw*gh),lum=new Float32Array(gw*gh);
+      for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){const i=px(gx,gy),j=gy*gw+gx;
+        lum[j]=(0.3*q[i]+0.59*q[i+1]+0.11*q[i+2])/255;
+        dist[j]=q[i+3]>120?((gx===0||gy===0||gx===GW||gy===GH)?1:1e4):0}
+      for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){const j=gy*gw+gx;if(!dist[j])continue;let v=dist[j];if(gx>0)v=Math.min(v,dist[j-1]+1);if(gy>0)v=Math.min(v,dist[j-gw]+1);dist[j]=v}
+      for(let gy=gh-1;gy>=0;gy--)for(let gx=gw-1;gx>=0;gx--){const j=gy*gw+gx;if(!dist[j])continue;let v=dist[j];if(gx<GW)v=Math.min(v,dist[j+1]+1);if(gy<GH)v=Math.min(v,dist[j+gw]+1);dist[j]=v}
+      const s=d.size,w=cw>=ch?s:s*cw/ch,h=cw>=ch?s*ch/cw:s,cap=6;
+      const geo=new THREE.PlaneGeometry(w,h,GW,GH),pos=geo.attributes.position;
+      for(let j=0;j<pos.count;j++){
+        if(dist[j]<=0){pos.setZ(j,0);continue}
+        const t=Math.min(Math.max((dist[j]-1)/cap,0),1);
+        pos.setZ(j,d.depth*Math.sqrt(1-(1-t)*(1-t))+(lum[j]-0.5)*0.018*Math.min(1,t*2));
+      }
+      geo.computeVertexNormals();
+      const back=geo.clone(),bp=back.attributes.position;
+      for(let j=0;j<bp.count;j++)bp.setZ(j,-bp.getZ(j));
+      const ix=back.index.array;for(let j=0;j<ix.length;j+=3){const t=ix[j+1];ix[j+1]=ix[j+2];ix[j+2]=t}
+      back.index.needsUpdate=true;back.computeVertexNormals();
+      const tex=new THREE.CanvasTexture(c2);tex.anisotropy=4;
+      const mk=col=>new THREE.MeshPhongMaterial({map:tex,alphaTest:0.5,shininess:70,specular:new THREE.Color(0x999988),color:col});
+      const grp=new THREE.Group();grp.add(new THREE.Mesh(geo,mk(0xffffff)),new THREE.Mesh(back,mk(0xbbbbbb)));
+      el.setObject3D('mesh',grp);
+    };
+    img.src=d.src;
+  },
+  remove(){this.el.removeObject3D('mesh')}
+});
 const app=document.getElementById('app'), $=s=>document.querySelector(s);
 const data={start:new Date().toISOString(),views:{}};
 const shuffle=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
@@ -43,7 +119,7 @@ function toast(m,ms=6000){const d=document.createElement('div');d.textContent=m;
 async function push(phase){ // 'pre' -> sheet trước, 'post' -> sheet sau
   const o={phase,time:new Date().toLocaleString('vi-VN'),name:data.name,group:data.group};
   Object.keys(data).forEach(k=>{if(k.startsWith(phase+'_'))o[k]=data[k]});
-  if(phase==='post'){o.pre_score=data.pre_score;o.learn_seconds=data.learn_seconds;o.views=data.views;o.helpful=data.helpful;o.difficulty=data.difficulty}
+  if(phase==='post'){o.pre_score=data.pre_score;o.learn_seconds=data.learn_seconds;o.views=JSON.stringify(data.views);o.helpful=data.helpful;o.difficulty=data.difficulty}
   try{localStorage.setItem(`ar_${phase}_${safeId()}`,JSON.stringify(o))}catch(e){}
   if(data.id==='demo') return {ok:false,text:'chế độ demo không gửi'};
   return sendRaw(o);
@@ -88,6 +164,21 @@ if(new URLSearchParams(location.search).has('testsound')){
   info(); try{speechSynthesis.addEventListener('voiceschanged',info)}catch(e){}
   $('#ts').onclick=()=>{unlockAudio();playChar(0,true);info()};
 }
+if(new URLSearchParams(location.search).has('testcam')){
+  show('<h2>Kiểm tra camera</h2><p>Địa chỉ: <b id="o"></b></p><button id="tc">Bật camera thử</button><p id="te" style="white-space:pre-wrap"></p><video id="tv" playsinline muted autoplay style="width:100%;max-width:400px;background:#000;margin-top:8px"></video>');
+  $('#o').textContent=location.protocol+'//'+location.host;
+  $('#tc').onclick=async()=>{
+    const t=$('#te');t.textContent='Đang xin quyền camera...';
+    try{
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){t.textContent='Trình duyệt này không hỗ trợ camera hoặc trang không chạy trên HTTPS. Hãy mở bằng Safari hoặc Chrome (không dùng trình duyệt trong Zalo, Messenger...).';return}
+      const m=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+      $('#tv').srcObject=m;t.textContent='Camera hoạt động tốt ✓';
+    }catch(e){
+      const g={NotAllowedError:'Bạn chưa cho phép camera (hoặc đã bấm Chặn). Bấm biểu tượng ổ khóa hoặc "aA" cạnh thanh địa chỉ, chọn cho phép Camera rồi tải lại.',NotFoundError:'Không tìm thấy camera trên thiết bị.',NotReadableError:'Camera đang bị ứng dụng khác dùng (Zoom, Zalo, Meet...). Hãy tắt các ứng dụng đó rồi thử lại.',SecurityError:'Trang không an toàn (cần HTTPS).',OverconstrainedError:'Không mở được camera sau.'};
+      t.textContent='Lỗi: '+e.name+'\n'+(g[e.name]||e.message);
+    }
+  };
+}
 function begin(){
   if(new URLSearchParams(location.search).has('demo')){data.id=data.name='demo';data.group='AR';return learn()}
   data.name=$('#name').value.trim(); data.id=data.name; if(!data.name||!$('#ok').checked) return alert('Hãy nhập họ tên và đồng ý tham gia.');
@@ -105,8 +196,10 @@ function test(phase,next){
       opts.map(j=>`<label><input required type="radio" name="q${i}" value="${j}"> ${CHARS[j][2]}</label>`).join('')+
       `<label><input type="radio" name="q${i}" value="-1"> Không biết</label></div>`;
   });
-  LIKERT.forEach(([k,t])=>h+=`<div class="c">${t}<br><small>1 = rất không đồng ý, 5 = rất đồng ý</small><br>`+
-    [1,2,3,4,5].map(v=>`<label><input required type="radio" name="${k}" value="${v}">${v}</label>`).join('')+'</div>');
+  const LB=['Rất không đồng ý','Không đồng ý','Bình thường','Đồng ý','Rất đồng ý'];
+  h+='<div class="c" style="background:#fff8e8"><b>Thang đánh giá mức độ đồng ý:</b><br>1 – Rất không đồng ý<br>2 – Không đồng ý<br>3 – Bình thường<br>4 – Đồng ý<br>5 – Rất đồng ý</div>';
+  LIKERT.forEach(([k,t])=>h+=`<div class="c">${t}<div class="lk">`+
+    [1,2,3,4,5].map(v=>`<label><input required type="radio" name="${k}" value="${v}"><b>${v}</b><span>${LB[v-1]}</span></label>`).join('')+'</div></div>');
   show(h+'<button>Tiếp tục</button></form>');
   $('#f').onsubmit=e=>{e.preventDefault();
     const a=Object.fromEntries(new FormData(e.target));
@@ -186,43 +279,49 @@ function learn(){
   const orb=cv(256,256,x=>{const g=x.createRadialGradient(110,110,10,128,128,120);g.addColorStop(0,'#fff3b0');g.addColorStop(.5,'#ffb020');g.addColorStop(1,'rgba(255,90,0,0)');x.fillStyle=g;x.fillRect(0,0,256,256)});
   const SCALE=+Q.get('s')||1.5;           // &s=2 để phóng to hơn
   const R=Q.get('r')===null?40:+Q.get('r'); // góc nghiêng: 0 = nằm phẳng trên thẻ, 90 = đứng thẳng; &r=20 nằm thấp hơn
+  const RT=Q.get('rt')===null?40:+Q.get('rt'); // độ nghiêng vòng quỹ đạo: càng lớn vòng càng dẹt (giống ảnh mẫu); &rt=0 để vòng nằm phẳng trên thẻ
+  // mỗi vòng: [bán kính, lệch nghiêng X, lệch nghiêng Y, độ dày]
+  const RINGS=[[0.34,0,0,0.008],[0.42,6,-5,0.005],[0.50,-5,6,0.004],[0.58,9,-8,0.003]];
+  const ringsFor=(col,bead)=>RINGS.map(([rad,dx,dy,th],k)=>`<a-entity rotation="${-RT+dx} ${dy} 0">
+            <a-torus radius="${rad}" radius-tubular="${th}" segments-tubular="120" segments-radial="6" color="${col}" material="shader:flat;opacity:${k%2?0.55:0.9};transparent:true"></a-torus>
+            <a-entity animation="property:rotation;to:0 0 ${k%2?-360:360};loop:true;dur:${9000+k*3500};easing:linear">
+              <a-sphere radius="0.014" position="${rad} 0 0" color="${bead}" material="shader:flat"></a-sphere>
+              <a-sphere radius="0.009" position="${(-0.766*rad).toFixed(3)} ${(0.643*rad).toFixed(3)} 0" color="${bead}" material="shader:flat"></a-sphere>
+            </a-entity></a-entity>`).join('');
 
-  // ===== Vật thể obj{n}.png dạng khối 3D: 12 lớp tạo độ dày, xoay 360° để nhìn từ mọi hướng, bay lên xuống, sóng lan, chữ Khải thể quay quanh, chạm vào để nổ sáng =====
-  const FXD={c:'#ffc34d',bob:[0.04,1800],spin:14000,wig:[0,0],p:'sparks'};
+  // ===== Vật thể obj{n}.png: khối 3D (tự tách nền), có ánh sáng, chuyển động nhẹ =====
+  const FXD={c:'#ffc34d',bob:[0.03,2200],sw:[26,5200],wig:[0,0],p:'sparks'};
   const FX={ // theo thứ tự chữ (0 = 日 ...)
-    2:{c:'#b8e0a0',bob:[0.025,2600],spin:18000,wig:[0,0],p:'sparks'},    // 山
-    3:{c:'#6fd0ff',bob:[0.04,1600],spin:12000,wig:[4,1400],p:'bubbles'},  // 水
-    4:{c:'#ffc34d',bob:[0.04,1800],spin:11000,wig:[0,0],p:'sparks'},     // 人
-    5:{c:'#8de07a',bob:[0.02,2400],spin:16000,wig:[5,2200],p:'sparks'},  // 木
-    6:{c:'#ffb070',bob:[0.07,700],spin:9000,wig:[6,700],p:'sparks'},     // 马
-    7:{c:'#7fd8ff',bob:[0.05,1500],spin:8000,wig:[10,650],p:'bubbles'},  // 鱼
-    8:{c:'#f2f2ff',bob:[0.05,1100],spin:12000,wig:[4,1100],p:'sparks'},  // 羊
-    9:{c:'#9ec8ff',bob:[0.03,2000],spin:15000,wig:[0,0],p:'drops'}       // 雨
+    2:{c:'#b8e0a0',bob:[0.02,2800],sw:[22,6000],wig:[0,0],p:'sparks'},   // 山
+    3:{c:'#6fd0ff',bob:[0.03,2000],sw:[26,5000],wig:[3,1600],p:'bubbles'}, // 水
+    4:{c:'#ffc34d',bob:[0.03,2200],sw:[28,5200],wig:[0,0],p:'sparks'},   // 人
+    5:{c:'#8de07a',bob:[0.02,2600],sw:[24,5600],wig:[4,2400],p:'sparks'}, // 木
+    6:{c:'#ffb070',bob:[0.05,1000],sw:[28,4400],wig:[5,1000],p:'sparks'}, // 马
+    7:{c:'#7fd8ff',bob:[0.04,1800],sw:[32,4000],wig:[8,900],p:'bubbles'}, // 鱼
+    8:{c:'#f2f2ff',bob:[0.04,1400],sw:[26,4800],wig:[3,1400],p:'sparks'}, // 羊
+    9:{c:'#9ec8ff',bob:[0.025,2400],sw:[22,5600],wig:[0,0],p:'drops'}     // 雨
   };
-  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const shade=cv(256,256,x=>{const g=x.createRadialGradient(128,128,20,128,128,128);g.addColorStop(0,'rgba(11,16,38,.92)');g.addColorStop(.65,'rgba(11,16,38,.75)');g.addColorStop(1,'rgba(11,16,38,0)');x.fillStyle=g;x.fillRect(0,0,256,256)});
+    const rnd=(a,b)=>a+Math.random()*(b-a);
   const objFX=(i,n)=>{
-    const f=FX[i]||FXD, c=f.c, Z=0.42, N=12, gap=0.01, ch=CHARS[i][0], tag=khai(TRAD[ch]||ch);
-    let L='';
-    for(let k=0;k<N;k++){const v=Math.round(55+200*k/(N-1)).toString(16).padStart(2,'0');
-      L+=`<a-image ${k===N-1?'class="clickable" data-obj="1" ':''}src="img/obj${n}.png" width="0.55" height="0.55" position="0 0 ${(-(N-1-k)*gap).toFixed(3)}" material="color:#${v}${v}${v};alphaTest:0.35;side:double"></a-image>`}
+    const f=FX[i]||FXD, c=f.c, man=i===4; // man: chữ 人, cho hình người hiện rõ
+      const Z=man?0.5:0.42, Y=man?0.21:0.1;
     const wig=f.wig[0]?` animation__w="property:rotation;from:0 0 -${f.wig[0]};to:0 0 ${f.wig[0]};dir:alternate;loop:true;dur:${f.wig[1]};easing:easeInOutSine"`:'';
-    let T='';for(let k=0;k<3;k++){const a=k*2*Math.PI/3;
-      T+=`<a-entity position="${(0.58*Math.cos(a)).toFixed(3)} ${(0.58*Math.sin(a)).toFixed(3)} ${(Z+0.05).toFixed(2)}"><a-entity animation="property:rotation;to:0 0 -360;loop:true;dur:14000;easing:linear"><a-plane color="#fff8e8" material="shader:flat;opacity:.9" width="0.14" height="0.14" rotation="${R} 0 0"></a-plane><a-image src="${tag}" width="0.12" height="0.12" rotation="${R} 0 0" position="0 0 0.004"></a-image></a-entity></a-entity>`}
     let h=`<a-circle radius="0.2" color="#000" material="shader:flat;opacity:.35" scale="1 0.45 1" position="0 0.1 0.012" animation="property:scale;to:0.8 0.36 1;dir:alternate;loop:true;dur:${f.bob[1]};easing:easeInOutSine"></a-circle>
-      <a-ring radius-inner="0.5" radius-outer="0.515" color="${c}" material="shader:flat;transparent:true;opacity:.6" position="0 0.1 0.009" animation__r="property:scale;from:0.3 0.3 1;to:1.35 1.35 1;loop:true;dur:2600;easing:easeOutQuad" animation__o="property:material.opacity;from:0.6;to:0;loop:true;dur:2600;easing:easeOutQuad"></a-ring>
-      <a-image src="#orb" width="0.9" height="0.9" position="0 0.1 ${(Z-0.06).toFixed(2)}" rotation="${R} 0 0" material="color:${c};opacity:.45;depthWrite:false" animation="property:scale;to:1.15 1.15 1;dir:alternate;loop:true;dur:2200;easing:easeInOutSine"></a-image>
-      <a-torus radius="0.36" radius-tubular="0.004" position="0 0.1 ${Z}" rotation="75 0 0" color="${c}" material="shader:flat" animation="property:rotation;to:75 0 360;loop:true;dur:12000;easing:linear"></a-torus>
-      <a-torus radius="0.48" radius-tubular="0.003" position="0 0.1 ${Z}" rotation="105 0 0" color="${c}" material="shader:flat;opacity:.6" animation="property:rotation;to:105 0 -360;loop:true;dur:18000;easing:linear"></a-torus>
-      <a-entity position="0 0.1 0" animation="property:rotation;to:0 0 360;loop:true;dur:14000;easing:linear">${T}</a-entity>
-      <a-entity position="0 0.1 ${Z}" animation__b="property:position;to:0 0.1 ${(Z+f.bob[0]).toFixed(3)};dir:alternate;loop:true;dur:${f.bob[1]};easing:easeInOutSine"><a-entity animation__s="property:rotation;to:0 0 360;loop:true;dur:${f.spin};easing:linear"><a-entity data-burst rotation="${R} 0 0" animation__x="property:scale;from:1 1 1;to:1.3 1.3 1.3;dur:220;dir:alternate;loop:2;startEvents:burst"><a-entity${wig}>${L}</a-entity></a-entity></a-entity></a-entity>`;
+      ${man?`<a-image src="#shade" width="0.8" height="0.8" position="0 ${Y} ${(Z-0.09).toFixed(2)}" rotation="${R} 0 0" material="depthWrite:false"></a-image>`:''}
+      <a-image src="#orb" width="0.9" height="0.9" position="0 0.1 ${(Z-0.06).toFixed(2)}" rotation="${R} 0 0" material="color:${c};opacity:${man?0.12:0.4};depthWrite:false" animation="property:scale;to:1.12 1.12 1;dir:alternate;loop:true;dur:2400;easing:easeInOutSine"></a-image>
+      <a-light type="ambient" color="#ffffff" intensity="0.4"></a-light>
+      <a-light type="directional" color="#fff1cf" intensity="0.7" position="0.6 -1 1.6"></a-light>
+      <a-light type="point" color="#ffe9b0" intensity="0.6" position="-0.5 -0.4 0.9" animation="property:position;to:0.5 -0.4 0.9;dir:alternate;loop:true;dur:3000;easing:easeInOutSine"></a-light>
+      <a-entity position="0 ${Y} ${Z}" animation__b="property:position;to:0 ${Y} ${(Z+f.bob[0]).toFixed(3)};dir:alternate;loop:true;dur:${f.bob[1]};easing:easeInOutSine"><a-entity animation__s="property:rotation;from:0 0 -${f.sw[0]};to:0 0 ${f.sw[0]};dir:alternate;loop:true;dur:${f.sw[1]};easing:easeInOutSine"><a-entity data-burst rotation="${R} 0 0" animation__x="property:scale;from:1 1 1;to:1.25 1.25 1.25;dur:220;dir:alternate;loop:2;startEvents:burst">${man?`<a-image class="clickable" data-obj="1" src="img/obj${n}.png" width="0.9" height="0.785" material="shader:flat;transparent:true;alphaTest:0.02;depthWrite:false"></a-image>`:`<a-entity${wig} class="clickable" data-obj="1" inflate="src:img/obj${n}.png;size:0.55;depth:0.07"></a-entity>`}</a-entity></a-entity></a-entity>`;
     if(f.p==='sparks'){
-      let sp='';for(let k=0;k<8;k++){const a=k/8*Math.PI*2,r=0.44;
-        sp+=`<a-sphere radius="0.014" color="${c}" material="shader:flat" position="${(r*Math.cos(a)).toFixed(3)} ${(r*Math.sin(a)).toFixed(3)} ${rnd(-0.18,0.2).toFixed(3)}" animation="property:scale;to:1.9 1.9 1.9;dir:alternate;loop:true;dur:${Math.round(rnd(500,1000))}"></a-sphere>`}
-      h+=`<a-entity position="0 0.1 ${Z}" animation="property:rotation;to:0 0 360;loop:true;dur:9000;easing:linear">${sp}</a-entity>`;
+      let sp='';for(let k=0;k<6;k++){const a=k/6*Math.PI*2,r=0.44;
+        sp+=`<a-sphere radius="0.012" color="${c}" material="shader:flat" position="${(r*Math.cos(a)).toFixed(3)} ${(r*Math.sin(a)).toFixed(3)} ${rnd(-0.15,0.2).toFixed(3)}" animation="property:scale;to:1.8 1.8 1.8;dir:alternate;loop:true;dur:${Math.round(rnd(600,1100))}"></a-sphere>`}
+      h+=`<a-entity position="0 0.1 ${Z}" animation="property:rotation;to:0 0 360;loop:true;dur:12000;easing:linear">${sp}</a-entity>`;
     }else{ // giọt mưa rơi hoặc bong bóng nổi lên
       const down=f.p==='drops';
-      for(let k=0;k<12;k++){const x=rnd(-0.55,0.55).toFixed(2),y=rnd(-0.4,0.4).toFixed(2),z0=down?0.95:0.05,z1=down?0.05:0.9;
-        h+=`<a-sphere radius="${down?0.01:0.018}" color="${down?'#bfe0ff':'#d6f2ff'}" material="shader:flat;opacity:.75" scale="${down?'1 1 3':'1 1 1'}" position="${x} ${y} ${z0}" animation="property:position;to:${x} ${y} ${z1};loop:true;dur:${Math.round(rnd(1200,2200))};delay:${Math.round(rnd(0,1500))};easing:linear"></a-sphere>`}
+      for(let k=0;k<10;k++){const x=rnd(-0.55,0.55).toFixed(2),y=rnd(-0.4,0.4).toFixed(2),z0=down?0.95:0.05,z1=down?0.05:0.9;
+        h+=`<a-sphere radius="${down?0.01:0.018}" color="${down?'#bfe0ff':'#d6f2ff'}" material="shader:flat;opacity:.7" scale="${down?'1 1 3':'1 1 1'}" position="${x} ${y} ${z0}" animation="property:position;to:${x} ${y} ${z1};loop:true;dur:${Math.round(rnd(1400,2400))};delay:${Math.round(rnd(0,1500))};easing:linear"></a-sphere>`}
     }
     return h;
   };
@@ -247,9 +346,10 @@ function learn(){
         <a-entity animation="property:rotation;to:0 0 360;loop:true;dur:80000;easing:linear">${stars()}</a-entity>
         <a-entity position="0 -0.82 0.1" rotation="${R} 0 0" animation="property:scale;to:1.1 1.1 1.1;dir:alternate;loop:true;dur:700;easing:easeInOutSine"><a-image class="clickable" data-snd="${i}" src="${snd(py)}" width="0.3" height="0.11"></a-image></a-entity>`;
       if(i===0||(i===1&&!ok[0])) e+=`<a-entity animation="property:position;to:0 0 0.04;dir:alternate;loop:true;dur:2000;easing:easeInOutSine">
-          <a-sphere radius="0.24" position="0 0.1 0.38" material="shader:flat;src:#${i===0?'sun':'moon'}" animation="property:rotation;to:0 360 0;loop:true;dur:20000;easing:linear"></a-sphere>
-          <a-torus radius="0.36" radius-tubular="0.004" position="0 0.1 0.38" rotation="75 0 0" color="${i===0?'#ffc34d':'#cdd6ff'}" material="shader:flat" animation="property:rotation;to:75 0 360;loop:true;dur:12000;easing:linear"></a-torus>
-          <a-torus radius="0.48" radius-tubular="0.003" position="0 0.1 0.38" rotation="105 0 0" color="${i===0?'#ffc34d':'#cdd6ff'}" material="shader:flat;opacity:.6" animation="property:rotation;to:105 0 -360;loop:true;dur:18000;easing:linear"></a-torus></a-entity>`;
+          <a-entity position="0 0.1 0.38">
+            <a-sphere radius="0.24" material="shader:flat;src:#${i===0?'sun':'moon'}" animation="property:rotation;to:0 360 0;loop:true;dur:20000;easing:linear"></a-sphere>
+            ${ringsFor(i===0?'#ffc34d':'#cdd6ff', i===0?'#fff3b0':'#ffffff')}
+          </a-entity></a-entity>`;
       else if(ok[0]) e+=objFX(i,n);
       ST.forEach((st,k)=>{
         const x=-0.54+k*0.36, d=450+k*250, has=k===3||ok[k+1];
@@ -264,16 +364,29 @@ function learn(){
       return e+'</a-entity>';
     };
     html=CHARS.map((c,i)=>`<a-entity mindar-image-target="targetIndex:${i}" data-i="${i}" data-ch="${c[0]}"></a-entity>`).join('');
-    document.body.insertAdjacentHTML('beforeend',`<div id="wrap"><div id="ar"><a-scene embedded mindar-image="imageTargetSrc:targets.mind;maxTrack:1;warmupTolerance:2;missTolerance:5" vr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
-      <a-assets><img id="sun" src="${sunTex}"><img id="moon" src="${moonTex}"><img id="arr" src="${arrow}"><img id="orb" src="${orb}"></a-assets>
+    let mindURL='targets.mind';
+    const pre=document.createElement('div');pre.style.cssText='position:fixed;inset:0;z-index:9;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;font:17px system-ui';
+    pre.textContent='Đang tải dữ liệu thẻ… 0%';document.body.append(pre);
+    try{
+      const res=await fetch('targets.mind'); if(!res.ok) throw new Error('HTTP '+res.status);
+      const total=+res.headers.get('content-length')||0, rd=res.body.getReader(), chunks=[]; let got=0;
+      for(;;){const {done,value}=await rd.read(); if(done)break; chunks.push(value); got+=value.length;
+        pre.textContent='Đang tải dữ liệu thẻ… '+(total?Math.round(got/total*100)+'% ('+(got/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' MB)':(got/1048576).toFixed(1)+' MB')}
+      mindURL=URL.createObjectURL(new Blob(chunks));
+    }catch(e){pre.textContent='Không tải được targets.mind ('+e.message+'). Kiểm tra file nằm cùng thư mục với index.html.';await new Promise(r=>setTimeout(r,2500))}
+    pre.remove();
+    document.body.insertAdjacentHTML('beforeend',`<div id="wrap"><div id="ar"><a-scene embedded mindar-image="imageTargetSrc:${mindURL};maxTrack:1;warmupTolerance:2;missTolerance:5" vr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+      <a-assets><img id="sun" src="${sunTex}"><img id="moon" src="${moonTex}"><img id="arr" src="${arrow}"><img id="orb" src="${orb}"><img id="shade" src="${shade}"></a-assets>
       <a-camera position="0 0 0" look-controls="enabled:false" cursor="rayOrigin:mouse;fuse:false" raycaster="objects:.clickable;far:10"></a-camera>${html}</a-scene></div>
       <button id="done" onclick="finishLearn()">Xong</button><button id="snd" hidden>🔊</button></div>`);
     document.querySelectorAll('[data-snd]').forEach(el=>el.addEventListener('click',()=>playChar(+el.dataset.snd,true)));
     const sc=$('a-scene'), st=document.createElement('div');
     st.style.cssText='position:fixed;left:0;right:0;top:45%;z-index:3;text-align:center;color:#fff;background:#000a;padding:12px;font:16px system-ui';
     st.textContent='Đang bật camera…'; $('#wrap').append(st);
+    fetch('targets.mind',{method:'HEAD'}).then(r=>{const L=+r.headers.get('content-length');if(L)window.__mindMB=(L/1048576).toFixed(1)}).catch(()=>{});
+    setTimeout(()=>{if(st.isConnected&&/^Đang bật/.test(st.textContent))st.textContent='Đã tải xong dữ liệu'+(window.__mindMB?' ('+window.__mindMB+' MB)':'')+'. Đang khởi động nhận diện: iPhone có thể mất 20–60 giây với 10 thẻ. Quá 2 phút thì làm nhẹ targets.mind (cards.html?q=0.5).'},12000);
     sc.addEventListener('arReady',()=>{st.textContent='Hướng camera vào thẻ chữ'+(_N>0?' (Link đang có n='+_N+': chỉ dùng '+_N+' chữ đầu. Bỏ "&n='+_N+'" khỏi link để dùng đủ 10 chữ)':'');setTimeout(()=>st.remove(),_N>0?9000:4000)});
-    sc.addEventListener('arError',()=>{st.textContent='Không bật được AR. Kiểm tra: đã cho phép camera chưa, file targets.mind đã nằm cùng thư mục index.html chưa.'});
+    sc.addEventListener('arError',ev=>{const er=ev&&ev.detail&&ev.detail.error;st.textContent='Không bật được AR'+(er?' (mã lỗi: '+(er.name||er.message||er)+')':'')+'. Kiểm tra: đã cho phép camera chưa, đang mở bằng Safari/Chrome (không phải trình duyệt trong Zalo), và file targets.mind có trong thư mục không.'});
     let ACTIVE=-1;
     const popOff=el=>el.querySelectorAll('[data-pop]').forEach(q=>q.setAttribute('scale','0 0 0'));
     document.querySelectorAll('[data-i]').forEach(el=>{
@@ -301,13 +414,14 @@ function learn(){
   })();
 }
 function survey(){
-  show(`<h2>Cảm nhận</h2><p>Điều gì giúp bạn hiểu chữ rõ hơn?</p><input id="a1"><p>Khó khăn hoặc góp ý?</p><input id="a2"><p></p><button onclick="send()">Gửi</button>`);
+  show(`<h2>Cảm nhận</h2><p>Điều gì giúp bạn hiểu chữ rõ hơn?</p><input id="a1"><p>Khó khăn hoặc góp ý?</p><input id="a2"><p></p><button id="sb" onclick="send()">Gửi</button>`);
 }
 async function send(){
-  data.helpful=$('#a1').value; data.difficulty=$('#a2').value; data.views=JSON.stringify(data.views);
+  const b=$('#sb'); if(b.disabled) return; b.disabled=true; b.textContent='Đang gửi...'; // chặn bấm Gửi nhiều lần
+  data.helpful=$('#a1').value; data.difficulty=$('#a2').value;
   const r=await push('post');
   const note=r.ok?'Đã gửi kết quả. Bạn vẫn có thể tải bản sao bên dưới.':(r.ok===null?'Đã gửi kết quả nhưng chưa xác nhận được. Bạn nên tải bản sao CSV bên dưới.':('Chưa gửi được lên Google Sheet ('+r.text+'). Hãy tải file CSV bên dưới và gửi cho nhóm nghiên cứu.'));
-  const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+  const q=v=>`"${String(typeof v==='object'?JSON.stringify(v):v).replace(/"/g,'""')}"`;
   const csv='\ufeff'+Object.keys(data).join(',')+'\n'+Object.values(data).map(q).join(',');
   show(`<h2>Cảm ơn bạn!</h2><p>${note}</p><a download="${safeId()}.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(csv)}">Tải kết quả (CSV)</a>`);
 }

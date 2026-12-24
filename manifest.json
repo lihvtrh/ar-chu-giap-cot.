@@ -1,0 +1,15 @@
+{
+  "name": "AR Chữ Giáp Cốt",
+  "short_name": "Giáp Cốt AR",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6efe2",
+  "theme_color": "#8b2e1f",
+  "icons": [
+    {
+      "src": "img/1.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
