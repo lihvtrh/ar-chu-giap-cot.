@@ -1,4 +1,4 @@
-const CACHE_NAME = 'giap-cot-ar-v2';
+const CACHE_NAME = 'giap-cot-ar-v3';
 const ASSETS = [
   './index.html',
   './data.js',
@@ -28,8 +28,6 @@ self.addEventListener('fetch', e => {
     return;
   }
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      return cached || fetch(e.request).catch(() => caches.match('./index.html'));
-    })
+    fetch(e.request).catch(() => caches.match(e.request).then(c => c || caches.match('./index.html')))
   );
 });

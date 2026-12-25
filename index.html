@@ -18,6 +18,11 @@ label{display:inline-block;margin-right:14px}
 #snd{position:fixed;right:12px;bottom:12px;z-index:2;font-size:22px}
 #done{position:fixed;top:8px;right:8px;z-index:2}
 .lk{display:flex;gap:4px;margin-top:8px}.lk label{flex:1;display:flex;flex-direction:column;align-items:center;text-align:center;margin:0;font-size:12px;line-height:1.25;cursor:pointer}.lk b{font-size:17px}.lk span{margin-top:2px}
+.evo{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.pics{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+figure{margin:0;text-align:center;font-size:12px}figure img{width:100%;aspect-ratio:1;object-fit:contain;background:#fff}
+.khai{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font:44px KaiTi,STKaiti,'Noto Serif SC',serif}.note{font-size:12px;color:#6b5b4a}
+#read{position:fixed;left:12px;bottom:12px;z-index:2}
+#sheet{position:fixed;inset:0;z-index:5;overflow:auto;background:#f6efe2;padding:16px}
 </style></head><body><main id="app"></main>
 <script>
 if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));}
@@ -98,7 +103,12 @@ const app=document.getElementById('app'), $=s=>document.querySelector(s);
 const data={start:new Date().toISOString(),views:{}};
 const shuffle=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
 const show=h=>{app.innerHTML=h;scrollTo(0,0)};
-const card=i=>{const [h,p,m,s,c]=CHARS[i];return `<h2>${h} (${p}): ${m}</h2><p><b>Hình → nghĩa:</b> ${s}</p><p><b>Bối cảnh:</b> ${c}</p><button onclick="say('${h}')">🔊 Nghe</button>`};
+const BONE_NOTE='Ảnh mai rùa là ảnh minh họa do AI tạo, không phải hiện vật khảo cổ.';
+const card=i=>{const [h,p,m,sh,c]=CHARS[i],[hv,nay,hoi]=MORE[i];return `<h2>${h} (${p}, ${hv}): ${m}</h2><p><b>Hình → nghĩa:</b> ${sh}</p><p><b>Đời sống thời Thương:</b> ${c}</p><p><b>Còn lại đến nay:</b> ${nay}</p><p><i>Suy nghĩ: ${hoi}</i></p><button onclick="say('${h}')">🔊 Nghe</button>`};
+const fullCard=i=>{const n=i+1,ch=CHARS[i][0],k={'马':'馬','鱼':'魚'}[ch]||ch;
+  const fig=(src,t)=>`<figure><img src="${src}" alt="${t}" loading="lazy" onerror="this.parentNode.remove()"><figcaption>${t}</figcaption></figure>`;
+  return `<div class="evo">${fig(`img/${n}.png`,'Giáp Cốt văn')}${fig(`img/${n}_kim.png`,'Kim văn')}${fig(`img/${n}_tieu.png`,'Tiểu triện')}<figure><div class="khai">${k}</div><figcaption>Khải thể</figcaption></figure></div>
+  <div class="pics">${fig(`img/obj${n}.png`,'Tranh minh họa')}${fig(`img/bone${n}.png`,'Mai rùa *')}</div><p class="note">* ${BONE_NOTE}</p>${card(i)}`};
 const safeId=()=>String(data.id||'hocvien').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\W+/g,'_');
 async function sendRaw(o){ // gửi, ưu tiên đọc phản hồi; nếu trình duyệt chặn đọc thì gửi dự phòng (script tự loại bản trùng nhờ uid)
   if(!CONFIG.SHEET_URL) return {ok:false,text:'Chưa dán SHEET_URL vào data.js'};
@@ -119,7 +129,7 @@ function toast(m,ms=6000){const d=document.createElement('div');d.textContent=m;
 async function push(phase){ // 'pre' -> sheet trước, 'post' -> sheet sau
   const o={phase,time:new Date().toLocaleString('vi-VN'),name:data.name,group:data.group};
   Object.keys(data).forEach(k=>{if(k.startsWith(phase+'_'))o[k]=data[k]});
-  if(phase==='post'){o.pre_score=data.pre_score;o.learn_seconds=data.learn_seconds;o.views=JSON.stringify(data.views);o.helpful=data.helpful;o.difficulty=data.difficulty}
+  if(phase==='post'){o.pre_score=data.pre_score;o.pre_vh_score=data.pre_vh_score;o.learn_seconds=data.learn_seconds;o.views=JSON.stringify(data.views);o.helpful=data.helpful;o.difficulty=data.difficulty}
   try{localStorage.setItem(`ar_${phase}_${safeId()}`,JSON.stringify(o))}catch(e){}
   if(data.id==='demo') return {ok:false,text:'chế độ demo không gửi'};
   return sendRaw(o);
@@ -149,7 +159,7 @@ function say(t){const u=new SpeechSynthesisUtterance(t);u.lang='zh-CN';speechSyn
 const log=i=>data.views[CHARS[i][0]]=(data.views[CHARS[i][0]]||0)+1;
 
 show(`<h1>Khám phá chữ Giáp Cốt</h1><p>Thông tin chỉ được nhóm nghiên cứu sử dụng cho mục đích khoa học. Bạn có thể dừng bất kỳ lúc nào.</p>
-<input id="name" placeholder="Họ và tên" autocomplete="name"><p><label><input type="checkbox" id="ok"> Tôi đồng ý tham gia</label></p><button onclick="begin()">Bắt đầu</button>`);
+<input id="name" placeholder="Mã tham gia (ví dụ: SV001)" autocomplete="off"><p><label><input type="checkbox" id="ok"> Tôi đồng ý tham gia</label></p><button onclick="begin()">Bắt đầu</button>`);
 if(new URLSearchParams(location.search).has('testsheet')){
   show('<h2>Kiểm tra kết nối Google Sheet</h2><p>Bấm nút để gửi 1 dòng thử (tên "TEST") vào cả 2 Sheet.</p><button id="tb">Gửi thử</button><pre id="tr" style="white-space:pre-wrap"></pre>');
   $('#tb').onclick=async()=>{const base={time:new Date().toLocaleString('vi-VN'),name:'TEST',group:'AR'};
@@ -181,7 +191,7 @@ if(new URLSearchParams(location.search).has('testcam')){
 }
 function begin(){
   if(new URLSearchParams(location.search).has('demo')){data.id=data.name='demo';data.group='AR';return learn()}
-  data.name=$('#name').value.trim(); data.id=data.name; if(!data.name||!$('#ok').checked) return alert('Hãy nhập họ tên và đồng ý tham gia.');
+  data.name=$('#name').value.trim(); data.id=data.name; if(!data.name||!$('#ok').checked) return alert('Hãy nhập mã tham gia và đồng ý tham gia.');
   // Nhóm do người điều phối gán qua link ?g=AR hoặc ?g=DC; nếu không có thì ngẫu nhiên
   const g=new URLSearchParams(location.search).get('g');
   data.group=['AR','DC'].includes(g)?g:(Math.random()<.5?'AR':'DC');
@@ -196,6 +206,7 @@ function test(phase,next){
       opts.map(j=>`<label><input required type="radio" name="q${i}" value="${j}"> ${CHARS[j][2]}</label>`).join('')+
       `<label><input type="radio" name="q${i}" value="-1"> Không biết</label></div>`;
   });
+  CULTURE.forEach(([k,t,o],n)=>{h+=`<div class="c">Câu ${order.length+n+1}. ${t}<br>`+shuffle(o.map((v,j)=>[v,j])).map(([v,j])=>`<label><input required type="radio" name="${k}" value="${j}"> ${v}</label><br>`).join('')+`<label><input type="radio" name="${k}" value="-1"> Không biết</label></div>`;});
   const LB=['Rất không đồng ý','Không đồng ý','Bình thường','Đồng ý','Rất đồng ý'];
   h+='<div class="c" style="background:#fff8e8"><b>Thang đánh giá mức độ đồng ý:</b><br>1 – Rất không đồng ý<br>2 – Không đồng ý<br>3 – Bình thường<br>4 – Đồng ý<br>5 – Rất đồng ý</div>';
   LIKERT.forEach(([k,t])=>h+=`<div class="c">${t}<div class="lk">`+
@@ -205,6 +216,8 @@ function test(phase,next){
     const a=Object.fromEntries(new FormData(e.target));
     data[phase+'_score']=CHARS.filter((_,i)=>a['q'+i]==i).length;
     CHARS.forEach((c,i)=>data[phase+'_q'+(i+1)]=a['q'+i]==i?1:0);
+    CULTURE.forEach(([k])=>data[phase+'_'+k]=a[k]==='0'?1:0);
+    data[phase+'_vh_score']=CULTURE.filter(([k])=>a[k]==='0').length;
     LIKERT.forEach(([k])=>data[phase+'_'+k]=+a[k]);
     if(phase==='pre') push('pre').then(r=>toast(r.ok?'Đã lưu khảo sát trước ✓':(r.ok===null?'Đã gửi khảo sát trước (chưa xác nhận được)':'Chưa lưu được khảo sát trước: '+r.text)));
     next();
@@ -215,15 +228,18 @@ function learn(){
   const t0=Date.now();
   const finish=()=>{
     if(new URLSearchParams(location.search).has('demo')) return location.reload();
-    const left=Math.ceil(CONFIG.MIN_SECONDS-(Date.now()-t0)/1000);
-    if(left>0) return alert(`Hãy tiếp tục khám phá thêm ${left} giây.`);
+    const spent=(Date.now()-t0)/1000, seen=Object.keys(data.views).length;
+    const left=Math.ceil(CONFIG.MIN_SECONDS-spent);
+    const miss=CHARS.map(c=>c[0]).filter(c=>!data.views[c]);
+    if(data.group==='AR'&&miss.length&&spent<CONFIG.MAX_WAIT) return alert(`Bạn đã quét ${seen}/${CHARS.length} thẻ. Còn thiếu: ${miss.join(' ')}`);
+    if(left>0) return alert(`Hãy tiếp tục học thêm ${Math.floor(left/60)} phút ${left%60} giây.`);
     data.learn_seconds=Math.round((Date.now()-t0)/1000);
     const s=$('a-scene'); if(s){s.systems['mindar-image-system'].stop();s.renderer.dispose()}
     $('#wrap')?.remove(); app.hidden=false; test('post',survey);
   };
   window.finishLearn=finish;
   if(data.group==='DC'){
-    show('<h2>Đọc tài liệu</h2>'+CHARS.map((_,i)=>`<div class="c"><img class="g" src="img/${i+1}.png">${card(i)}</div>`).join('')+'<button onclick="finishLearn()">Tôi đã học xong</button>');
+    show('<h2>Đọc tài liệu</h2>'+CHARS.map((_,i)=>`<div class="c">${fullCard(i)}</div>`).join('')+'<button onclick="finishLearn()">Tôi đã học xong</button>');
     CHARS.forEach((_,i)=>log(i)); return;
   }
   app.hidden=true;
@@ -340,8 +356,9 @@ function learn(){
         <a-ring radius-inner="0.70" radius-outer="0.72" color="#ffc34d" material="shader:flat" position="0 0 0.006"></a-ring>
         <a-ring radius-inner="0.46" radius-outer="0.465" color="#ffc34d" material="shader:flat;opacity:.5" position="0 0 0.006"></a-ring>
         <a-image src="${caption(ch)}" width="1.0" height="0.1" position="0 -0.66 0.01"></a-image>
+        <a-image src="${cv(1200,56,x=>{x.fillStyle='#fbe9b7';x.font='34px system-ui';x.textAlign='center';x.fillText('* Ảnh mai rùa là ảnh minh họa do AI tạo',600,40)})}" width="0.96" height="0.045" position="0 -0.737 0.012"></a-image>
         <a-entity position="0 0.55 0.6" rotation="${R} 0 0"><a-image src="${title(ch,py,mn)}" width="1.1" height="0.2"></a-image></a-entity>
-        <a-entity position="-0.86 0.1 0" rotation="0 0 35"><a-entity position="0 0 0.3" rotation="${R} 0 0">${panelEnt('Nguồn gốc',sh,bone,false)}</a-entity></a-entity>
+        <a-entity position="-0.86 0.1 0" rotation="0 0 35"><a-entity position="0 0 0.3" rotation="${R} 0 0">${panelEnt(bone?'Nguồn gốc *':'Nguồn gốc',sh,bone,false)}</a-entity></a-entity>
         <a-entity position="0.86 0.1 0" rotation="0 0 -35"><a-entity position="0 0 0.3" rotation="${R} 0 0">${panelEnt('Ý nghĩa văn hóa',ctx,icon||[drawSun,drawMoon][i]||null,true,false)}</a-entity></a-entity>
         <a-entity animation="property:rotation;to:0 0 360;loop:true;dur:80000;easing:linear">${stars()}</a-entity>
         <a-entity position="0 -0.82 0.1" rotation="${R} 0 0" animation="property:scale;to:1.1 1.1 1.1;dir:alternate;loop:true;dur:700;easing:easeInOutSine"><a-image class="clickable" data-snd="${i}" src="${snd(py)}" width="0.3" height="0.11"></a-image></a-entity>`;
@@ -378,7 +395,7 @@ function learn(){
     document.body.insertAdjacentHTML('beforeend',`<div id="wrap"><div id="ar"><a-scene embedded mindar-image="imageTargetSrc:${mindURL};maxTrack:1;warmupTolerance:2;missTolerance:5" vr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
       <a-assets><img id="sun" src="${sunTex}"><img id="moon" src="${moonTex}"><img id="arr" src="${arrow}"><img id="orb" src="${orb}"><img id="shade" src="${shade}"></a-assets>
       <a-camera position="0 0 0" look-controls="enabled:false" cursor="rayOrigin:mouse;fuse:false" raycaster="objects:.clickable;far:10"></a-camera>${html}</a-scene></div>
-      <button id="done" onclick="finishLearn()">Xong</button><button id="snd" hidden>🔊</button></div>`);
+      <button id="done" onclick="finishLearn()">Xong</button><button id="snd" hidden>🔊</button><button id="read" hidden>📖 Đọc thẻ</button></div>`);
     document.querySelectorAll('[data-snd]').forEach(el=>el.addEventListener('click',()=>playChar(+el.dataset.snd,true)));
     const sc=$('a-scene'), st=document.createElement('div');
     st.style.cssText='position:fixed;left:0;right:0;top:45%;z-index:3;text-align:center;color:#fff;background:#000a;padding:12px;font:16px system-ui';
@@ -394,6 +411,10 @@ function learn(){
         const i=+el.dataset.i; ACTIVE=i; log(i); toast('Đã nhận thẻ '+(i+1)+': '+CHARS[i][0],1500);
         document.querySelectorAll('[data-i]').forEach(o=>{if(o!==el)popOff(o)}); // ẩn cảnh của thẻ khác
         const b=$('#snd'); b.hidden=false; b.onclick=()=>playChar(i,true);
+        $('#done').textContent=`Xong (${Object.keys(data.views).length}/${CHARS.length})`;
+        const rd=$('#read'); rd.hidden=false; rd.onclick=()=>{ // vẫn đọc được khi thẻ đã rời khung hình
+          const sh=document.createElement('div');sh.id='sheet';sh.innerHTML='<button class="x">Đóng</button>'+fullCard(i);
+          sh.querySelector('.x').onclick=()=>sh.remove();$('#wrap').append(sh)};
         if(!el.dataset.built){
           el.dataset.built='1';
           el.insertAdjacentHTML('beforeend',await buildChar(i));
